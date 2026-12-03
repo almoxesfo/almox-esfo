@@ -8,7 +8,7 @@ import * as CFG from './config.js';
    Almox EsFO – Sistema de cautela de materiais do almoxarifado da EsFO
    Base: SICAM (mesma identidade visual, cadastro e assinatura)
    ===================================================================== */
-const VERSAO='1.7.0';
+const VERSAO='1.7.1';
 const FB=CFG.ALMOX_FIREBASE;
 const DOMINIOS=((CFG.ALMOX_OPCOES&&CFG.ALMOX_OPCOES.dominios)||['pm.pr.gov.br']).map(d=>d.toLowerCase());
 const $=s=>document.querySelector(s);
@@ -78,6 +78,15 @@ const mesmoAno=ts.filter(t=>t.curso!=='CHOE'&&t.ano===u.cia);
 return mesmoAno.find(t=>(t.sub||'')===(u.subturma||''))||(mesmoAno.length===1?mesmoAno[0]:null);
 }
 const foraDoPadrao=u=>u.perfil!=='almox'&&u.tipo!=='oficial'&&!u.pendente&&u.ativo&&(!u.turmaId||!turmaPorId(u.turmaId)||!PELS.includes(u.pelotao));
+/* Agrupa militares por turma (na ordem da aba Turmas), depois Oficiais e Sem turma */
+const grupoMil=u=>u.tipo==='oficial'?'_of':((turmaProvavel(u)||{}).id||'_sem');
+function gruposMil(us){
+const ks=[...turmasTodas().map(t=>[t.id,turmaRot(t)]),['_of','Oficiais'],['_sem','Sem turma']];
+return ks.map(([k,n])=>({k,n,us:us.filter(u=>grupoMil(u)===k)})).filter(g=>g.us.length);
+}
+const ordPel=(a,b)=>(PELS.indexOf(a.pelotao)+1||9)-(PELS.indexOf(b.pelotao)+1||9)||nomeU(a).localeCompare(nomeU(b),'pt-BR');
+const optsMil=(us,sel,det)=>gruposMil(us).map(g=>`<optgroup label="${esc(g.n)}">${g.us.slice().sort(ordPel).map(u=>`<option value="${u.id}" ${u.id===sel?'selected':''}>${esc(nomeU(u))}${det?' – '+esc(det(u)):''}</option>`).join('')}</optgroup>`).join('');
+const detMil=u=>u.tipo==='oficial'?(u.opm||'oficial'):(pelTxt(u.pelotao)||'—');
 async function carregarTurmas(){try{const s=await getDoc(doc(db,'config','turmas'));TC=s.exists()?(s.data().lista||null):null;}catch(e){console.warn('turmas',e);}}
 /* CPF: só números, com conferência dos dígitos verificadores */
 const soNum=s=>String(s||'').replace(/\D/g,'');
@@ -790,10 +799,7 @@ return {itens:out};
 /* Destinos da transferência: lista suspensa como no SICAM, agrupada por Companhia */
 function opcoesDestino(){
 const eu=me();const lista=D.dir.filter(u=>u.id!==sess.userId&&u.id!==(eu&&eu.vinculo||''));
-const grupos=[...CIAS,['__of','Oficiais'],['__','Sem Companhia informada']];
-const g=u=>u.tipo==='oficial'?'__of':(u.cia||'__');
-return grupos.map(([k,n])=>{const us=lista.filter(u=>g(u)===k).sort((a,b)=>nomeU(a).localeCompare(nomeU(b),'pt-BR'));
-if(!us.length)return '';return `<optgroup label="${esc(n)}">${us.map(u=>`<option value="${u.id}">${esc(nomeU(u))} – ${esc(u.tipo==='oficial'?(u.opm||'oficial'):[u.subturma,u.pelotao].filter(Boolean).join(' · ')||ciaTxt(u)||'—')}</option>`).join('')}</optgroup>`;}).join('');
+return optsMil(lista,'',detMil);
 }
 function transferir(id){
 const c=C(id);if(!c||c.status!=='cautelada'||c.userId!==sess.userId)return;
@@ -1062,7 +1068,7 @@ const b=ui.bal;const u=b.userId?user(b.userId):null;
 const mil=D.users.filter(x=>x.ativo&&x.perfil!=='almox'&&x.id!==(me().vinculo||'')).sort((a,c)=>nomeU(a).localeCompare(nomeU(c),'pt-BR'));
 const its=ordenarItens(D.itens.filter(i=>i.ativo!==false).slice());
 openModal('Cautela no balcão',`<form id="f-bal" class="stack" autocomplete="off">
-<label class="f"><span>Militar</span><select class="i" name="mil" data-chg="balMil"><option value="">Escolha…</option>${mil.map(x=>`<option value="${x.id}" ${x.id===b.userId?'selected':''}>${esc(nomeU(x))} – ${esc(turmaU(x))}</option>`).join('')}</select></label>
+<label class="f"><span>Militar</span><select class="i" name="mil" data-chg="balMil"><option value="">Escolha…</option>${optsMil(mil,b.userId,detMil)}</select></label>
 ${u&&u.romaneio&&Object.keys(u.romaneio).length?`<p class="small">Romaneio: ${Object.entries(u.romaneio).map(([k,v])=>esc((ROMN[k]||k).split(' ')[0])+' '+esc(v)).join(' · ')}</p>`:''}
 <div class="dupla stack"><div class="grid2"><label class="f"><span>Item</span><select class="i" name="it" data-chg="balIt"><option value="">Escolha…</option>${its.map(i=>`<option value="${i.id}" ${i.id===b.it?'selected':''}>${esc(cat(i.catId).nome)} – ${esc(i.nome)}</option>`).join('')}</select></label>
 <label class="f"><span>Tamanho</span><select class="i" name="tam">${b.it?opcoesTam(item(b.it),sugTam(item(b.it),u)||(item(b.it).tamanhos||[]).find(t=>est(item(b.it),t).disp>0)||(item(b.it).tamanhos||[])[0]):''}</select></label></div>
@@ -1431,11 +1437,21 @@ if(pc.length)h+=`<div class="sec-h"><h2>Aguardando liberação</h2></div>`+pc.ma
 <p class="small muted">${esc(u.nome)} · ${esc(u.email)}</p><p class="small muted">Cadastro em ${fmt(u.criadoEm)}</p></div>
 <div class="row"><button class="btn btn-sm btn-warn" data-act="negarCad" data-id="${u.id}">Recusar</button><button class="btn btn-sm btn-pri" data-act="liberar" data-id="${u.id}">Liberar</button></div></div></div>`).join('');
 h+=secGestores();
-h+=`<div class="sec-h"><h2>Cadetes e oficiais</h2></div><div class="filters"><input class="i" data-inp="mq" placeholder="Buscar por nome, turma, pelotão, CPF, RG ou e-mail" value="${esc(ui.mq)}"></div>
-<div class="tbl-wrap"><table><thead><tr><th>Militar</th><th>Turma / OPM</th><th>Peças em uso</th><th>Situação</th></tr></thead><tbody>
-${l.map(u=>`<tr class="hov" data-act="verMil" data-id="${u.id}"><td>${esc(nomeU(u))}<br><span class="small muted">${esc(u.nome)}</span></td><td>${esc(turmaU(u))||'<span class="muted">dados incompletos</span>'}</td><td>${emUso(u.id)||'—'}</td>
-<td>${D.users.some(g=>g.perfil==='almox'&&g.ativo&&g.vinculo===u.id)?'<span class="tag">Gestor do almox</span> ':''}${u.externo?'<span class="tag">Oficial externo</span> ':''}${u.ativo?'<span class="pill ok">Ativo</span>':'<span class="pill no">Sem acesso</span>'}</td></tr>`).join('')||'<tr><td colspan="4" class="muted">Ninguém encontrado.</td></tr>'}
-</tbody></table></div>`;
+let filt='';try{filt=localStorage.getItem('almox.mTurma')||'';}catch(e){}if(ui.mTurma!==undefined)filt=ui.mTurma;
+const base=D.users.filter(u=>!u.pendente&&u.perfil!=='almox');const gs=gruposMil(base);if(filt&&!gs.some(g=>g.k===filt))filt='';
+h+=`<div class="sec-h"><h2>Cadetes e oficiais</h2></div><div class="chips" role="group" aria-label="Filtrar por turma"><button type="button" class="chip" data-act="mTurma" data-t="" aria-pressed="${!filt}">Todos (${base.length})</button>${gs.map(g=>`<button type="button" class="chip" data-act="mTurma" data-t="${g.k}" aria-pressed="${filt===g.k}">${esc(g.n)} (${g.us.length})</button>`).join('')}</div>
+<div class="filters"><input class="i" data-inp="mq" placeholder="Buscar por nome, turma, pelotão, CPF, RG ou e-mail" value="${esc(ui.mq)}"></div>`;
+const linha=u=>`<tr class="hov${u.ativo?'':' inativo'}" data-act="verMil" data-id="${u.id}"><td>${esc(nomeU(u))}<br><span class="small muted">${esc(u.nome)}</span></td><td>${esc(turmaU(u))||'<span class="muted">dados incompletos</span>'}</td><td>${emUso(u.id)||'—'}</td>
+<td>${D.users.some(g=>g.perfil==='almox'&&g.ativo&&g.vinculo===u.id)?'<span class="tag">Gestor do almox</span> ':''}${u.externo?'<span class="tag">Oficial externo</span> ':''}${u.ativo?'<span class="pill ok">Ativo</span>':'<span class="pill no">Sem acesso</span>'}</td></tr>`;
+const sub=t=>`<tr class="sub-h"><td colspan="4">${esc(t)}</td></tr>`;
+const corpoGrupo=g=>{const us=g.us.filter(u=>l.includes(u));const at=us.filter(u=>u.ativo),ina=us.filter(u=>!u.ativo);let r='';
+if(g.k==='_of'||g.k==='_sem')r+=at.sort((a,b)=>nomeU(a).localeCompare(nomeU(b),'pt-BR')).map(linha).join('');
+else{[...PELS,''].forEach(p=>{const ps=at.filter(u=>p?u.pelotao===p:!PELS.includes(u.pelotao)).sort((a,b)=>nomeU(a).localeCompare(nomeU(b),'pt-BR'));if(ps.length)r+=sub(p?`Pelotão ${p} (${ps.length})`:`Sem pelotão padrão (${ps.length})`)+ps.map(linha).join('');});}
+if(ina.length)r+=sub(`Sem acesso (${ina.length})`)+ina.sort((a,b)=>nomeU(a).localeCompare(nomeU(b),'pt-BR')).map(linha).join('');return r;};
+const cab='<div class="tbl-wrap"><table><thead><tr><th>Militar</th><th>Turma / OPM</th><th>Peças em uso</th><th>Situação</th></tr></thead><tbody>';
+const vis=gs.filter(g=>!filt||g.k===filt).filter(g=>g.us.some(u=>l.includes(u)));
+if(!vis.length)h+=cab+'<tr><td colspan="4" class="muted">Ninguém encontrado.</td></tr></tbody></table></div>';
+else h+=vis.map(g=>(filt?'':`<h3 class="grp-h">${esc(g.n)} <span class="muted small">${g.us.filter(u=>l.includes(u)).length}</span></h3>`)+cab+corpoGrupo(g)+'</tbody></table></div>').join('');
 return h;
 }
 /* ----- Gestores do almoxarifado e convites ----- */
@@ -1572,7 +1588,7 @@ try{await updateDoc(doc(db,'itens',it.id),{reservado:e});}catch(x){console.warn(
 let dirUltimo='';
 async function publicarDiretorio(){
 if(!ehAlmox())return;
-const lista=D.users.filter(u=>u.ativo&&u.perfil!=='almox').map(u=>({id:u.id,grad:u.grad||'',guerra:u.guerra||'',nome:u.nome||'',tipo:u.tipo||'cadete',ano:u.ano||'',cia:u.cia||'',subturma:u.subturma||'',pelotao:u.pelotao||'',opm:u.opm||''}))
+const lista=D.users.filter(u=>u.ativo&&u.perfil!=='almox').map(u=>({id:u.id,grad:u.grad||'',guerra:u.guerra||'',nome:u.nome||'',tipo:u.tipo||'cadete',ano:u.ano||'',cia:u.cia||'',subturma:u.subturma||'',pelotao:u.pelotao||'',opm:u.opm||'',turmaId:u.turmaId||''}))
 .sort((a,b)=>a.id.localeCompare(b.id));
 const j=JSON.stringify(lista);if(j===dirUltimo)return;
 const atual=JSON.stringify(((D.dirDoc||{}).lista)||[]);if(j===atual){dirUltimo=j;return;}
@@ -1763,6 +1779,7 @@ ajModo:el=>{ui.ajModo=el.dataset.m;formAjuste($('#f-aj').dataset.id);},
 quem:el=>quemEsta(el.dataset.id),
 liberar:el=>liberar(el.dataset.id),
 novoMil:()=>formNovoMil(),
+mTurma:el=>{ui.mTurma=el.dataset.t||'';try{localStorage.setItem('almox.mTurma',ui.mTurma);}catch(e){}render();},
 novaTurma:()=>formTurma(''),
 editTurma:el=>formTurma(el.dataset.id),
 verTurma:el=>verTurma(el.dataset.id),
@@ -2027,7 +2044,7 @@ const R=[['estoque','Estoque do almoxarifado','Itens por categoria e tamanho: na
 return `<div class="a-head"><div><h1>Relatórios</h1><p>Relatórios em PDF com o cabeçalho do almoxarifado, prontos para imprimir ou arquivar.</p></div></div>
 <div class="it-lista">${R.map(([k,t,d,extra])=>`<form class="it-row" id="f-rel-${k}" data-rel="${k}"><div><h3>${t}</h3><p class="resumo">${d}</p>
 ${extra==='periodo'?`<div class="row" style="margin-top:.5rem"><label class="f"><span>De</span><input class="i" type="date" name="de" value="${ini}"></label><label class="f"><span>Até</span><input class="i" type="date" name="ate" value="${hj}"></label></div>`:''}
-${extra==='militar'?`<label class="f" style="margin-top:.5rem"><span>Militar</span><select class="i" name="mil" required><option value="">Escolha…</option>${D.users.filter(u=>!u.pendente).sort((a,b)=>nomeU(a).localeCompare(nomeU(b),'pt-BR')).map(u=>`<option value="${u.id}">${esc(nomeU(u))} – ${esc(turmaU(u))}</option>`).join('')}</select></label>`:''}</div>
+${extra==='militar'?`<label class="f" style="margin-top:.5rem"><span>Militar</span><select class="i" name="mil" required><option value="">Escolha…</option>${optsMil(D.users.filter(u=>!u.pendente&&u.perfil!=='almox'),'',detMil)}</select></label>`:''}</div>
 <div class="acts"><button class="btn btn-pri">Gerar PDF</button></div></form>`).join('')}</div>`;
 }
 async function gerarRelatorio(form,fd){
