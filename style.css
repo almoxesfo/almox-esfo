@@ -474,3 +474,12 @@ select.i optgroup{font-weight:700}
 .mono{font-family:"IBM Plex Mono",ui-monospace,monospace}
 .versao-app a{color:inherit}
 .linha-item.falta .i{color:var(--ink)}
+
+/* Crédito do desenvolvedor: discreto, no fim de todas as telas */
+#credito{margin:0;padding:.5rem 1rem calc(.6rem + env(safe-area-inset-bottom,0px));text-align:center;font-size:.68rem;color:var(--muted);opacity:.7;letter-spacing:.02em}
+body:has(#credito) .login,body:has(#credito) .loading{min-height:calc(100vh - 2.2rem);min-height:calc(100dvh - 2.2rem)}
+body:has(#credito) .shell{min-height:calc(100vh - 2.2rem);min-height:calc(100dvh - 2.2rem)}
+body:has(.bnav) .m-main{padding-bottom:1rem}
+body:has(.bnav) #credito{padding-bottom:calc(5rem + env(safe-area-inset-bottom,0px))}
+body:has(.cartbar) #credito{padding-bottom:calc(8.5rem + env(safe-area-inset-bottom,0px))}
+@media print{#credito{display:none}}
