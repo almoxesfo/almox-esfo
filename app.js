@@ -1,14 +1,14 @@
 import { initializeApp, deleteApp } from 'https://www.gstatic.com/firebasejs/10.12.2/firebase-app.js';
 import { getAuth, initializeAuth, inMemoryPersistence, onAuthStateChanged, signInWithEmailAndPassword, createUserWithEmailAndPassword,
 signOut, reauthenticateWithCredential, EmailAuthProvider, updatePassword, sendEmailVerification, sendPasswordResetEmail } from 'https://www.gstatic.com/firebasejs/10.12.2/firebase-auth.js';
-import { getFirestore, initializeFirestore, doc, getDoc, getDocs, setDoc, updateDoc, addDoc, collection, onSnapshot, writeBatch, runTransaction, query, where } from 'https://www.gstatic.com/firebasejs/10.12.2/firebase-firestore.js';
+import { getFirestore, initializeFirestore, doc, getDoc, getDocs, setDoc, updateDoc, addDoc, deleteDoc, collection, onSnapshot, writeBatch, runTransaction, query, where } from 'https://www.gstatic.com/firebasejs/10.12.2/firebase-firestore.js';
 import * as CFG from './config.js';
 
 /* =====================================================================
    Almox EsFO – Sistema de cautela de materiais do almoxarifado da EsFO
    Base: SICAM (mesma identidade visual, cadastro e assinatura)
    ===================================================================== */
-const VERSAO='1.7.1';
+const VERSAO='1.7.2';
 const FB=CFG.ALMOX_FIREBASE;
 const DOMINIOS=((CFG.ALMOX_OPCOES&&CFG.ALMOX_OPCOES.dominios)||['pm.pr.gov.br']).map(d=>d.toLowerCase());
 const $=s=>document.querySelector(s);
@@ -1438,8 +1438,9 @@ if(pc.length)h+=`<div class="sec-h"><h2>Aguardando liberação</h2></div>`+pc.ma
 <div class="row"><button class="btn btn-sm btn-warn" data-act="negarCad" data-id="${u.id}">Recusar</button><button class="btn btn-sm btn-pri" data-act="liberar" data-id="${u.id}">Liberar</button></div></div></div>`).join('');
 h+=secGestores();
 let filt='';try{filt=localStorage.getItem('almox.mTurma')||'';}catch(e){}if(ui.mTurma!==undefined)filt=ui.mTurma;
-const base=D.users.filter(u=>!u.pendente&&u.perfil!=='almox');const gs=gruposMil(base);if(filt&&!gs.some(g=>g.k===filt))filt='';
-h+=`<div class="sec-h"><h2>Cadetes e oficiais</h2></div><div class="chips" role="group" aria-label="Filtrar por turma"><button type="button" class="chip" data-act="mTurma" data-t="" aria-pressed="${!filt}">Todos (${base.length})</button>${gs.map(g=>`<button type="button" class="chip" data-act="mTurma" data-t="${g.k}" aria-pressed="${filt===g.k}">${esc(g.n)} (${g.us.length})</button>`).join('')}</div>
+const todos=D.users.filter(u=>!u.pendente&&u.perfil!=='almox');const nInat=todos.filter(u=>!u.ativo).length;
+const base=ui.mInat?todos:todos.filter(u=>u.ativo);l=l.filter(u=>ui.mInat||u.ativo);const gs=gruposMil(base);if(filt&&!gs.some(g=>g.k===filt))filt='';
+h+=`<div class="sec-h"><h2>Cadetes e oficiais</h2></div><div class="chips" role="group" aria-label="Filtrar por turma"><button type="button" class="chip" data-act="mTurma" data-t="" aria-pressed="${!filt}">Todos (${base.length})</button>${gs.map(g=>`<button type="button" class="chip" data-act="mTurma" data-t="${g.k}" aria-pressed="${filt===g.k}">${esc(g.n)} (${g.us.length})</button>`).join('')}${nInat?`<button type="button" class="chip" data-act="mInat" aria-pressed="${!!ui.mInat}">${ui.mInat?'Ocultar':'Mostrar'} sem acesso (${nInat})</button>`:''}</div>
 <div class="filters"><input class="i" data-inp="mq" placeholder="Buscar por nome, turma, pelotão, CPF, RG ou e-mail" value="${esc(ui.mq)}"></div>`;
 const linha=u=>`<tr class="hov${u.ativo?'':' inativo'}" data-act="verMil" data-id="${u.id}"><td>${esc(nomeU(u))}<br><span class="small muted">${esc(u.nome)}</span></td><td>${esc(turmaU(u))||'<span class="muted">dados incompletos</span>'}</td><td>${emUso(u.id)||'—'}</td>
 <td>${D.users.some(g=>g.perfil==='almox'&&g.ativo&&g.vinculo===u.id)?'<span class="tag">Gestor do almox</span> ':''}${u.externo?'<span class="tag">Oficial externo</span> ':''}${u.ativo?'<span class="pill ok">Ativo</span>':'<span class="pill no">Sem acesso</span>'}</td></tr>`;
@@ -1527,7 +1528,19 @@ ${pr&&!gestor&&u.ativo&&!gestDele.some(g=>g.ativo)?`<button class="btn" data-act
 ${pr&&gestor?`<button class="btn" data-act="vincular" data-id="${id}">Conta de cadete vinculada</button>`:''}
 ${pr&&gestor&&id!==sess.userId&&!u.principal?`<button class="btn" data-act="tornarPrincipal" data-id="${id}">Tornar gestor principal</button>`:''}
 ${pr&&gestor&&id!==sess.userId&&!ehFicticio(u.email)?`<button class="btn" data-act="perfilMil" data-id="${id}">Tirar do almoxarifado</button>`:''}
-${id!==sess.userId&&(pr||!gestor)?`<button class="btn ${u.ativo?'btn-warn':''}" data-act="ativoMil" data-id="${id}">${u.ativo?(gestor?'Desativar conta de gestor':'Bloquear acesso'):'Liberar acesso'}</button>`:''}`);
+${id!==sess.userId&&(pr||!gestor)?`<button class="btn ${u.ativo?'btn-warn':''}" data-act="ativoMil" data-id="${id}">${u.ativo?(gestor?'Desativar conta de gestor':'Bloquear acesso'):'Liberar acesso'}</button>`:''}
+${pr&&!gestor&&id!==(me().vinculo||'')?`<button class="btn btn-warn" data-act="excluirMil" data-id="${id}">Excluir cadastro</button>`:''}`);
+}
+/* Excluir cadastro (v1.7.2): só o gestor principal e só para quem nunca teve cautela. O login fica no Firebase, mas sem cadastro não entra no app. */
+async function excluirMil(id){
+if(!ehPrincipal())return;const u=user(id);if(!u||u.perfil==='almox')return;
+if(D.users.some(g=>g.perfil==='almox'&&g.vinculo===id)){toast('Este militar tem conta de gestor vinculada. Desative/desvincule a conta de gestor antes.',true);return;}
+let n=0;try{const [a,b]=await Promise.all([getDocs(query(collection(db,'cautelas'),where('userId','==',id))),getDocs(query(collection(db,'cautelas'),where('transferPara','==',id)))]);n=a.size+b.size;}
+catch(e){toast('Não foi possível conferir o histórico: '+erroFirebase(e),true);return;}
+if(n){openModal('Não é possível excluir',`<p>${esc(nomeU(u))} tem <b>${n} cautela(s)</b> no histórico. Para não deixar o histórico e os relatórios sem nome, este cadastro não pode ser excluído.</p><p class="small muted">Use <b>Bloquear acesso</b>: a conta some da lista (fica em "Mostrar sem acesso") e o histórico é mantido.</p>`,
+`${u.ativo?`<button class="btn btn-warn" data-act="ativoMil" data-id="${id}">Bloquear acesso</button>`:''}<button class="btn" data-act="fechar">Fechar</button>`);return;}
+if(!confirm(`Excluir o cadastro de ${nomeU(u)} (${u.email||'sem e-mail'})?\n\nNão há cautelas no histórico. Esta ação não pode ser desfeita.`))return;
+await deleteDoc(doc(db,'users',id));closeModal();toast('Cadastro excluído.');
 }
 function editMil(id){
 const u=user(id);
@@ -1788,6 +1801,8 @@ padronizar:()=>padronizarCadastros(),
 salvarTurmasIni:async()=>{if(!ehPrincipal())return;await gravarTurmas(TURMAS_PADRAO.map(t=>({...t})));toast('Lista de turmas salva.');render();},
 negarCad:el=>negarCad(el.dataset.id),
 verMil:el=>verMil(el.dataset.id),
+excluirMil:el=>excluirMil(el.dataset.id),
+mInat:()=>{ui.mInat=!ui.mInat;render();},
 editMil:el=>editMil(el.dataset.id),
 ativoMil:el=>ativoMil(el.dataset.id),
 perfilMil:el=>perfilMil(el.dataset.id),
