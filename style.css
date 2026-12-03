@@ -483,3 +483,8 @@ body:has(.bnav) .m-main{padding-bottom:1rem}
 body:has(.bnav) #credito{padding-bottom:calc(5rem + env(safe-area-inset-bottom,0px))}
 body:has(.cartbar) #credito{padding-bottom:calc(8.5rem + env(safe-area-inset-bottom,0px))}
 @media print{#credito{display:none}}
+
+/* Militares agrupados por turma (v1.7.1) */
+.grp-h{margin:1.1rem 0 .45rem;font-size:1.05rem}
+tr.sub-h td{background:var(--surface-2,rgba(0,0,0,.03));font-weight:600;font-size:.82rem;color:var(--muted);padding:.35rem .6rem}
+tr.inativo td{opacity:.6}
