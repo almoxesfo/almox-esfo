@@ -8,7 +8,7 @@ import * as CFG from './config.js';
    Almox EsFO – Sistema de cautela de materiais do almoxarifado da EsFO
    Base: SICAM (mesma identidade visual, cadastro e assinatura)
    ===================================================================== */
-const VERSAO='1.6.1';
+const VERSAO='1.7.0';
 const FB=CFG.ALMOX_FIREBASE;
 const DOMINIOS=((CFG.ALMOX_OPCOES&&CFG.ALMOX_OPCOES.dominios)||['pm.pr.gov.br']).map(d=>d.toLowerCase());
 const $=s=>document.querySelector(s);
@@ -56,7 +56,29 @@ const ANOS=[['1','1º ano'],['2','2º ano'],['3','3º ano']];
 /* Companhia / curso do cadete. A turma (/1 ou /2) existe no 1º ano. */
 const CIAS=[['1','1ª Cia'],['2','2ª Cia'],['3','3ª Cia'],['CHOE','CHOE']];
 const TURMAS=[['','Única'],['/1','/1'],['/2','/2']];
-const ciaTxt=u=>{if(!u||!u.cia)return '';const c=(CIAS.find(x=>x[0]===u.cia)||[0,u.cia])[1];return c+(u.subturma?' '+u.subturma:'');};
+const ciaTxt=u=>{if(!u||!u.cia)return '';if(u.cia==='CHOE')return 'CHOE';if(/^[123]$/.test(u.cia))return u.cia+'º ano'+(u.subturma?' '+u.subturma:'');const c=(CIAS.find(x=>x[0]===u.cia)||[0,u.cia])[1];return c+(u.subturma?' '+u.subturma:'');};
+/* Turmas (v1.7): cadastradas pelo gestor em config/turmas. O cadete escolhe a turma e o pelotão em listas.
+   Mudar o ano de uma turma (promoção) é feito pelo gestor, quando for a hora; nada muda sozinho. */
+const PELS=['Alfa','Bravo','Charlie','Delta'];
+const pelNorm=p=>{const n=norm(p||'');if(/alfa|alpha/.test(n))return 'Alfa';if(/bravo/.test(n))return 'Bravo';if(/charlie|charl/.test(n))return 'Charlie';if(/delta/.test(n))return 'Delta';return '';};
+const pelTxt=p=>PELS.includes(p)?'Pelotão '+p:(p||'');
+const TURMAS_PADRAO=[{id:'t3',curso:'CFO',ano:'3',sub:'',nome:'',ativa:true},{id:'t1-1',curso:'CFO',ano:'1',sub:'/1',nome:'',ativa:true},{id:'t1-2',curso:'CFO',ano:'1',sub:'/2',nome:'',ativa:true},{id:'choe',curso:'CHOE',ano:'',sub:'',nome:'',ativa:true}];
+let TC=null; // lista salva em config/turmas (null = ainda não salva: usa a sugestão padrão)
+const turmasTodas=()=>(TC||TURMAS_PADRAO).slice().sort((a,b)=>(a.curso==='CHOE')-(b.curso==='CHOE')||String(b.ano).localeCompare(String(a.ano))||String(a.sub).localeCompare(String(b.sub)));
+const turmasAtivas=()=>turmasTodas().filter(t=>t.ativa!==false);
+const turmaPorId=id=>(TC||TURMAS_PADRAO).find(t=>t.id===id)||null;
+const turmaRot=t=>!t?'':t.curso==='CHOE'?'CHOE':`${t.ano}º ano${t.sub?' '+t.sub:''}`;
+const camposDaTurma=t=>({turmaId:t.id,curso:t.curso,cia:t.curso==='CHOE'?'CHOE':t.ano,ano:t.ano||'',subturma:t.sub||''});
+/* Turma provável de um cadastro antigo (antes da v1.7), pelos campos Companhia/turma */
+function turmaProvavel(u){
+if(u.turmaId&&turmaPorId(u.turmaId))return turmaPorId(u.turmaId);
+const ts=turmasTodas();if(!u.cia)return null;
+if(u.cia==='CHOE')return ts.find(t=>t.curso==='CHOE')||null;
+const mesmoAno=ts.filter(t=>t.curso!=='CHOE'&&t.ano===u.cia);
+return mesmoAno.find(t=>(t.sub||'')===(u.subturma||''))||(mesmoAno.length===1?mesmoAno[0]:null);
+}
+const foraDoPadrao=u=>u.perfil!=='almox'&&u.tipo!=='oficial'&&!u.pendente&&u.ativo&&(!u.turmaId||!turmaPorId(u.turmaId)||!PELS.includes(u.pelotao));
+async function carregarTurmas(){try{const s=await getDoc(doc(db,'config','turmas'));TC=s.exists()?(s.data().lista||null):null;}catch(e){console.warn('turmas',e);}}
 /* CPF: só números, com conferência dos dígitos verificadores */
 const soNum=s=>String(s||'').replace(/\D/g,'');
 const cpfFmt=s=>{const d=soNum(s);return d.length===11?`${d.slice(0,3)}.${d.slice(3,6)}.${d.slice(6,9)}-${d.slice(9)}`:String(s||'');};
@@ -73,7 +95,7 @@ const me=()=>sess&&(D.users.find(u=>u.id===sess.userId)||D.eu);
 const user=id=>D.users.find(u=>u.id===id)||D.dir.find(u=>u.id===id)||(D.eu&&D.eu.id===id?D.eu:null)||{nome:'?',guerra:'?',grad:''};
 const nomeM=id=>{const u=user(id);return ((u.grad?u.grad+' ':'')+(u.guerra||u.nome||'?')).trim();};
 const nomeU=u=>((u.grad?u.grad+' ':'')+(u.guerra||u.nome||'?')).trim();
-const turmaU=u=>u.perfil==='almox'&&!u.cia&&!u.pelotao?'Almoxarifado':u.tipo==='oficial'?(u.opm||'Oficial'):[u.cia?ciaTxt(u):(u.ano?u.ano+'º ano':''),u.pelotao||''].filter(Boolean).join(' · ');
+const turmaU=u=>u.perfil==='almox'&&!u.cia&&!u.pelotao?'Almoxarifado':u.tipo==='oficial'?(u.opm||'Oficial'):[u.cia?ciaTxt(u):(u.ano?u.ano+'º ano':''),pelTxt(u.pelotao)].filter(Boolean).join(' · ');
 const usuarioDe=u=>u.usuario||(ehFicticio(u.email)?String(u.email).slice(0,-DOMF.length):u.email);
 const ehAlmox=()=>{const u=me();return !!u&&u.perfil==='almox';};
 /* Gestor do almoxarifado: a conta de gestor é separada da conta de cadete da mesma pessoa ("vínculo").
@@ -232,14 +254,19 @@ return `<div class="grid2">${grad}<label class="f"><span>Nome de guerra</span><i
 <label class="f"><span>Nome completo</span><input class="i" name="nome" value="${esc(u.nome||'')}" required></label>`;
 }
 // Dados complementares: preenchidos pelo próprio militar dentro do sistema ("Meus dados")
-function camposComp(u,tipo,obrig){
+function campoTurma(u,obrig,travar){
+const atual=turmaProvavel(u);const rq=obrig?' required':'';
+if(travar&&atual)return `<label class="f"><span>Ano / turma</span><input class="i" value="${esc(turmaRot(atual))}" disabled>${u.turmaId===atual.id?'':`<input type="hidden" name="turmaId" value="${atual.id}">`}</label>`;
+const ts=turmasAtivas();if(atual&&!ts.some(t=>t.id===atual.id))ts.push(atual);
+return `<label class="f"><span>Ano / turma</span><select class="i" name="turmaId"${rq}><option value="">Escolha…</option>${ts.map(t=>`<option value="${t.id}" ${atual&&atual.id===t.id?'selected':''}>${esc(turmaRot(t))}</option>`).join('')}</select></label>`;
+}
+const campoPel=(u,obrig)=>{const p=PELS.includes(u.pelotao)?u.pelotao:pelNorm(u.pelotao);
+return `<label class="f"><span>Pelotão</span><select class="i" name="pelotao"${obrig?' required':''}><option value="">Escolha…</option>${PELS.map(x=>`<option value="${x}" ${p===x?'selected':''}>${x}</option>`).join('')}</select></label>`;};
+function camposComp(u,tipo,obrig,travarTurma){
 u=u||{};tipo=tipo||u.tipo||'cadete';const rq=obrig?' required':'';
-const pels=[...new Set((D.dir||[]).map(x=>x.pelotao).concat((D.users||[]).map(x=>x.pelotao)).filter(Boolean))].sort();
 return `${tipo==='oficial'
 ?`<label class="f"><span>OPM / unidade</span><input class="i" name="opm" value="${esc(u.opm||'')}" placeholder="Ex.: 12º BPM"${rq}></label>`
-:`<div class="grid2"><label class="f"><span>Companhia / curso</span><select class="i" name="cia"${rq}><option value="">Escolha…</option>${CIAS.map(([v,n])=>`<option value="${v}" ${u.cia===v?'selected':''}>${n}</option>`).join('')}</select></label>
-<label class="f"><span>Turma <span class="muted small">(o 1º ano tem /1 e /2)</span></span><select class="i" name="subturma">${TURMAS.map(([v,n])=>`<option value="${v}" ${(u.subturma||'')===v?'selected':''}>${n}</option>`).join('')}</select></label></div>
-<label class="f"><span>Pelotão</span><input class="i" name="pelotao" value="${esc(u.pelotao||'')}" placeholder="Ex.: 1º Pelotão Alfa" list="lista-pel"${rq}><datalist id="lista-pel">${pels.map(p=>`<option value="${esc(p)}">`).join('')}</datalist></label>`}
+:`<div class="grid2">${campoTurma(u,obrig,travarTurma)}${campoPel(u,obrig)}</div>${travarTurma&&turmaProvavel(u)?'<p class="small muted" style="margin-top:-.4rem">Você pode trocar de pelotão quando precisar. A mudança de ano/turma é feita pelo almoxarifado.</p>':''}`}
 <div class="grid2"><label class="f"><span>CPF</span><input class="i" name="cpf" value="${esc(cpfFmt(u.cpf||''))}" inputmode="numeric" placeholder="000.000.000-00" maxlength="14" data-mask="cpf"${rq}></label>
 <label class="f"><span>RG</span><input class="i" name="rg" value="${esc(u.rg||'')}" inputmode="numeric"${rq}></label></div>
 <div class="grid2"><label class="f"><span>Telefone (WhatsApp)</span><input class="i" name="telefone" value="${esc(u.telefone||'')}" inputmode="tel" placeholder="(41) 9…" maxlength="16" data-mask="tel"${rq}></label>
@@ -258,8 +285,9 @@ if(tem('grad'))o.grad=g('grad');if(tem('guerra'))o.guerra=g('guerra').toUpperCas
 if(tem('rg'))o.rg=g('rg');if(tem('telefone'))o.telefone=telFmt(g('telefone'));
 if(tem('cpf'))o.cpf=soNum(g('cpf'));if(tem('emailPessoal'))o.emailPessoal=g('emailPessoal').toLowerCase();
 if(tipo==='oficial'){if(tem('opm'))o.opm=g('opm');}
-else{if(tem('cia')){o.cia=g('cia');o.curso=o.cia==='CHOE'?'CHOE':(o.cia?'CFO':'');if(/^[123]$/.test(o.cia))o.ano=o.cia;}
-if(tem('subturma'))o.subturma=g('subturma');if(tem('pelotao'))o.pelotao=g('pelotao');}
+else{if(tem('turmaId')){const t=turmaPorId(g('turmaId'));if(t)Object.assign(o,camposDaTurma(t));else{o.turmaId='';o.cia='';}}
+else if(tem('cia')){o.cia=g('cia');o.curso=o.cia==='CHOE'?'CHOE':(o.cia?'CFO':'');if(/^[123]$/.test(o.cia))o.ano=o.cia;if(tem('subturma'))o.subturma=g('subturma');}
+if(tem('pelotao'))o.pelotao=g('pelotao');}
 if(tem('rom_'+ROM[0][0])){o.romaneio={};ROM.forEach(([k])=>{const v=g('rom_'+k).toUpperCase();if(v)o.romaneio[k]=v;});}
 return o;
 }
@@ -268,7 +296,7 @@ function conferirDados(d,tipo,obrig){
 if(d.cpf&&!cpfValido(d.cpf))return 'CPF inválido. Confira os números.';
 if(d.emailPessoal&&!/^[^@\s]+@[^@\s]+\.[^@\s]+$/.test(d.emailPessoal))return 'E-mail pessoal inválido.';
 if(d.telefone&&soNum(d.telefone).length<10)return 'Telefone incompleto: informe o DDD e o número.';
-if(obrig){if(tipo==='oficial'?!d.opm:(!d.cia||!d.pelotao))return tipo==='oficial'?'Informe a OPM.':'Informe a Companhia e o pelotão.';
+if(obrig){if(tipo==='oficial'?!d.opm:(!d.cia||!d.pelotao))return tipo==='oficial'?'Informe a OPM.':'Escolha o ano/turma e o pelotão.';
 if(!d.cpf)return 'Informe o CPF.';if(!d.rg)return 'Informe o RG.';if(!d.telefone)return 'Informe o telefone.';}
 return '';
 }
@@ -485,10 +513,10 @@ h+=linhas.length?`<div class="card"><ul class="itens">${linhas.map(l=>`<li><b>${
 :`<div class="empty">Nenhum material cautelado em seu nome.<br><button class="btn btn-pri" style="margin-top:.7rem" data-act="go" data-v="sol">Solicitar material</button></div>`;
 if(andamento.length)h+=`<div class="sec-h"><h2>Pedidos em andamento</h2></div>`+andamento.map(c=>cardCautela(c)).join('');
 if(ativas.length)h+=`<div class="sec-h"><h2>Cautelas ativas</h2></div>`+ativas.map(c=>cardCautela(c)).join('');
-if(!dadosCompletos(u)||!romaneioOk(u))h=boxCompletar(u)+h;
+if(!dadosCompletos(u)||!romaneioOk(u)||foraDoPadrao(u))h=boxCompletar(u)+h;
 return h;
 }
-const boxCompletar=u=>`<div class="aviso" style="margin-bottom:.8rem">${!dadosCompletos(u)?'Complete seu cadastro: <b>Companhia, pelotão, CPF, RG e telefone</b>.':''}${!romaneioOk(u)?' Preencha o <b>romaneio</b>: com as suas medidas o sistema sugere o tamanho certo de cada peça.':''} <button class="link" data-act="go" data-v="pf">Atualizar agora</button></div>`;
+const boxCompletar=u=>`<div class="aviso" style="margin-bottom:.8rem">${dadosCompletos(u)&&foraDoPadrao(u)?'Confirme seu <b>ano/turma e pelotão</b> nas novas listas padronizadas.':''}${!dadosCompletos(u)?'Complete seu cadastro: <b>ano/turma, pelotão, CPF, RG e telefone</b>.':''}${!romaneioOk(u)?' Preencha o <b>romaneio</b>: com as suas medidas o sistema sugere o tamanho certo de cada peça.':''} <button class="link" data-act="go" data-v="pf">Atualizar agora</button></div>`;
 /* Busca de material: aceita várias palavras, sem diferenciar acentos (ex.: "tunica chumbo p") */
 const casaBusca=(it,q)=>{const alvo=norm(it.nome+' '+cat(it.catId).nome+' '+(it.tamanhos||[]).join(' '));return norm(q).split(/\s+/).filter(Boolean).every(p=>alvo.includes(p));};
 const campoBusca=ph=>`<div class="busca-mat"><input class="i" type="search" data-inp="solQ" value="${esc(ui.solQ||'')}" placeholder="${ph}" autocomplete="off" enterkeyhint="search" aria-label="Pesquisar material">${ui.solQ?'<button type="button" class="busca-x" data-act="limparBusca" aria-label="Limpar pesquisa">×</button>':''}</div>`;
@@ -588,7 +616,7 @@ return `<div class="sec-h"><h2>Meus dados</h2></div>
 <div class="card stack"><dl class="dados-mil"><dt>Militar</dt><dd>${esc(nomeU(u))}</dd><dt>Nome</dt><dd>${esc(u.nome)}</dd><dt>E-mail</dt><dd>${esc(u.email)}</dd></dl>
 <p class="small muted">Para corrigir nome, graduação ou e-mail, procure o almoxarifado.</p></div>
 <form id="f-perfil" class="stack" style="margin-top:.8rem">
-<div class="card stack"><h3>Dados complementares</h3>${camposComp(u,u.tipo,false)}</div>
+<div class="card stack"><h3>Dados complementares</h3>${camposComp(u,u.tipo,false,true)}</div>
 <div class="card stack"><h3>Romaneio</h3><p class="small muted">Suas medidas. Use o número ou o tamanho que está na etiqueta da peça que você veste (ex.: 41, M, 56).</p>${camposRom(u)}</div>
 <p class="erro" id="pf-erro"></p><button class="btn btn-pri btn-block">Salvar meus dados</button></form>
 <div class="card stack" style="margin-top:.8rem"><h3>Assinatura</h3>
@@ -601,7 +629,7 @@ async function salvarPerfil(fd){
 const u=me();const d=lerDados(fd,u.tipo);
 const falha=conferirDados(d,u.tipo,false);if(falha){$('#pf-erro').textContent=falha;return;}
 const up={rg:d.rg||'',telefone:d.telefone||'',cpf:d.cpf||'',emailPessoal:d.emailPessoal||'',romaneio:d.romaneio||{},atualizadoEm:nowISO()};
-if(u.tipo==='oficial')up.opm=d.opm||'';else{up.pelotao=d.pelotao||'';up.cia=d.cia||'';up.curso=d.curso||'';up.subturma=d.subturma||'';if(d.ano)up.ano=d.ano;}
+if(u.tipo==='oficial')up.opm=d.opm||'';else{up.pelotao=d.pelotao||'';if('turmaId' in d){up.turmaId=d.turmaId;up.cia=d.cia||'';up.curso=d.curso||'';up.subturma=d.subturma||'';up.ano=d.ano||'';}}
 try{await updateDoc(doc(db,'users',u.id),up);toast('Dados salvos.');window.scrollTo(0,0);}
 catch(e){$('#pf-erro').textContent=erroFirebase(e);}
 }
@@ -865,8 +893,8 @@ const separadoDe=(itemId,tam)=>separadas().reduce((a,c)=>a+(c.itens||[]).filter(
 function vAdmin(){
 const v=ui.view||'painel';const u=me();
 const nav=[['painel','Painel',0],['pedidos','Pedidos',solicitadas().length+separadas().filter(c=>c.assinatura).length+ativasA().filter(c=>c.devSol&&!c.devPend).length],['uso','Cautelas',ativasA().filter(c=>atrasada(c)||devAguardaAlmox(c)).length],
-['material','Material',0],['militares','Militares',pendCad().length],['hist','Histórico',0],['rel','Relatórios',0]];
-const corpo=v==='pedidos'?vPedidos():v==='uso'?vEmUso():v==='material'?vMaterial():v==='militares'?vMilitares():v==='hist'?vHist():v==='rel'?vRelatorios():vPainel();
+['material','Material',0],['militares','Militares',pendCad().length],['turmas','Turmas',0],['hist','Histórico',0],['rel','Relatórios',0]];
+const corpo=v==='pedidos'?vPedidos():v==='uso'?vEmUso():v==='material'?vMaterial():v==='militares'?vMilitares():v==='turmas'?vTurmas():v==='hist'?vHist():v==='rel'?vRelatorios():vPainel();
 return `<div class="shell"><aside class="side"><div class="brand"><img class="seal-img" src="brasao-esfo.png" alt="Brasão da EsFO"><div><h1>${NOME}</h1><p>Almoxarifado</p></div></div>
 ${nav.map(([k,l,b])=>`<button class="nav-b" data-act="go" data-v="${k}" ${v===k?'aria-current="page"':''}><span>${l}</span>${b?`<span class="badge${k==='uso'?' red':''}">${b}</span>`:''}</button>`).join('')}
 <button class="nav-b" data-act="balcao"><span>+ Cautela no balcão</span></button>
@@ -1313,6 +1341,85 @@ ativasA().forEach(c=>(c.itens||[]).forEach(x=>{if(x.itemId===id&&pend(x)>0)l.pus
 openModal('Com quem está – '+esc(it.nome),l.length?`<div class="tbl-wrap"><table><thead><tr><th>Militar</th><th>Tam.</th><th>Qtd</th><th>Nº</th><th>Prazo</th></tr></thead><tbody>${l.map(({c,x})=>`<tr class="hov" data-act="ver" data-id="${c.id}"><td>${esc(nomeM(c.userId))}<br><span class="small muted">${esc(turmaU(user(c.userId)))}</span></td><td>${esc(x.tam)}</td><td>${pend(x)}</td><td class="mono">${nr(c.num)}</td><td>${c.prazo?fmtD(c.prazo):'—'}</td></tr>`).join('')}</tbody></table></div>`:'<div class="empty">Nenhuma peça deste item está cautelada.</div>');
 }
 
+/* ============ Turmas e pelotões (v1.7) ============ */
+const cadetesDa=id=>D.users.filter(u=>u.perfil!=='almox'&&u.tipo!=='oficial'&&u.turmaId===id);
+const emUsoDe=id=>ativasA().filter(c=>c.userId===id).reduce((a,c)=>a+(c.itens||[]).reduce((b,x)=>b+pend(x),0),0);
+function vTurmas(){
+const pr=ehPrincipal();const ts=turmasTodas();const fora=D.users.filter(foraDoPadrao);
+let h=`<div class="a-head"><div><h1>Turmas e pelotões</h1><p>${ts.filter(t=>t.ativa!==false).length} turma(s) ativa(s) · pelotões: ${PELS.join(', ')}</p></div>${pr?'<div class="row"><button class="btn btn-pri" data-act="novaTurma">+ Nova turma</button></div>':''}</div>
+<p class="small muted" style="margin-bottom:.8rem">As turmas ativas aparecem na lista do cadastro. Para <b>promover</b> uma turma, use "Alterar ano / turma": todos os cadetes dela mudam juntos. Nada muda sozinho. O cadete troca de pelotão em "Meus dados" quando precisar.${pr?'':' Só o gestor principal altera as turmas.'}</p>`;
+if(!TC)h+=`<div class="aviso" style="margin-bottom:.8rem">Esta é a lista inicial sugerida (3º ano, 1º ano /1, 1º ano /2 e CHOE). ${pr?'Confira e toque em <b>Salvar lista de turmas</b> para começar a usar. <button class="btn btn-sm btn-pri" data-act="salvarTurmasIni">Salvar lista de turmas</button>':'O gestor principal precisa salvá-la.'}</div>`;
+h+=`<div class="tbl-wrap"><table><thead><tr><th>Turma</th><th>Identificação</th><th>Cadetes</th><th>Situação</th>${pr?'<th></th>':''}</tr></thead><tbody>
+${ts.map(t=>{const cs=cadetesDa(t.id);const at=cs.filter(u=>u.ativo).length;
+return `<tr><td><b>${esc(turmaRot(t))}</b></td><td>${esc(t.nome||'—')}</td><td>${at} ativo(s)${cs.length>at?` · ${cs.length-at} sem acesso`:''}</td>
+<td>${t.ativa!==false?'<span class="pill ok">Ativa</span>':'<span class="pill no">Encerrada</span>'}</td>
+${pr?`<td><div class="row" style="justify-content:flex-end;flex-wrap:wrap"><button class="btn btn-sm" data-act="editTurma" data-id="${t.id}">Alterar ano / turma</button><button class="btn btn-sm" data-act="verTurma" data-id="${t.id}">Cadetes</button>${at?`<button class="btn btn-sm btn-warn" data-act="desatTurma" data-id="${t.id}">Desativar contas</button>`:''}</div></td>`:''}</tr>`;}).join('')}
+</tbody></table></div>`;
+h+=`<div class="sec-h"><h2>Cadastros fora do padrão</h2><span class="muted small">${fora.length}</span></div>`;
+if(!fora.length)h+='<p class="muted small">Todos os cadetes estão com turma e pelotão padronizados.</p>';
+else{h+=`<p class="small muted" style="margin-bottom:.5rem">Cadetes cadastrados antes desta versão, sem turma vinculada ou com pelotão fora da lista (${PELS.join(', ')}). ${pr&&TC?'O botão abaixo vincula automaticamente quem tem Companhia/turma e pelotão reconhecíveis; o resto você ajusta em "Editar dados" ou o próprio cadete escolhe em "Meus dados".':''}</p>
+${pr&&TC?'<button class="btn btn-pri" data-act="padronizar" style="margin-bottom:.6rem">Padronizar automaticamente</button>':''}
+<div class="tbl-wrap"><table><thead><tr><th>Militar</th><th>Cadastro atual</th><th>Sugestão</th></tr></thead><tbody>
+${fora.map(u=>{const t=turmaProvavel(u);const p=PELS.includes(u.pelotao)?u.pelotao:pelNorm(u.pelotao);
+return `<tr class="hov" data-act="editMil" data-id="${u.id}"><td>${esc(nomeU(u))}<br><span class="small muted">${esc(u.nome||'')}</span></td><td>${esc([ciaTxt(u),u.pelotao].filter(Boolean).join(' · ')||'—')}</td><td>${t&&p?esc(turmaRot(t)+' · '+pelTxt(p)):'<span class="muted">ajustar manualmente</span>'}</td></tr>`;}).join('')}
+</tbody></table></div>`;}
+return h;
+}
+async function gravarTurmas(lista){await setDoc(doc(db,'config','turmas'),{lista,em:nowISO(),por:sess.userId});TC=lista;}
+async function lotes(ops){for(let i=0;i<ops.length;i+=400){const b=writeBatch(db);ops.slice(i,i+400).forEach(([ref,dados])=>b.update(ref,dados));await b.commit();}}
+function formTurma(id){
+if(!ehPrincipal())return;const t=id?turmaPorId(id):{curso:'CFO',ano:'1',sub:'',nome:'',ativa:true};
+const n=id?cadetesDa(id).length:0;
+openModal(id?'Alterar ano / turma':'Nova turma',`<form id="f-turma" data-id="${id||''}" class="stack">
+${id?`<p class="aviso">Turma atual: <b>${esc(turmaRot(t))}</b>. ${n?`Os <b>${n} cadastro(s)</b> desta turma passam para o novo ano/turma ao salvar.`:'Nenhum cadete vinculado ainda.'}</p>`:''}
+<div class="grid2"><label class="f"><span>Curso</span><select class="i" name="curso"><option value="CFO" ${t.curso!=='CHOE'?'selected':''}>CFO</option><option value="CHOE" ${t.curso==='CHOE'?'selected':''}>CHOE</option></select></label>
+<label class="f"><span>Ano <span class="muted small">(CFO)</span></span><select class="i" name="ano">${['1','2','3'].map(a=>`<option value="${a}" ${t.ano===a?'selected':''}>${a}º ano</option>`).join('')}</select></label></div>
+<div class="grid2"><label class="f"><span>Subturma</span><select class="i" name="sub">${TURMAS.map(([v,nm])=>`<option value="${v}" ${(t.sub||'')===v?'selected':''}>${nm==='Única'?'Sem barra (única no ano)':nm}</option>`).join('')}</select></label>
+<label class="f"><span>Identificação <span class="muted small">(opcional)</span></span><input class="i" name="nome" value="${esc(t.nome||'')}" placeholder="Ex.: CFO ingresso 2025"></label></div>
+<label class="check"><input type="checkbox" name="ativa" ${t.ativa!==false?'checked':''}><span>Turma ativa (aparece na lista do cadastro)</span></label>
+<p class="erro" id="tu-erro"></p><button class="btn btn-pri btn-block">${id?'Salvar alteração':'Criar turma'}</button></form>`);
+}
+async function salvarTurma(form,fd){
+if(!ehPrincipal())return;const id=form.dataset.id;const err=m=>{$('#tu-erro').textContent=m;};
+const curso=fd.get('curso')==='CHOE'?'CHOE':'CFO';
+const nova={id:id||('t'+Date.now().toString(36)),curso,ano:curso==='CHOE'?'':String(fd.get('ano')),sub:curso==='CHOE'?'':String(fd.get('sub')||''),nome:String(fd.get('nome')||'').trim(),ativa:!!fd.get('ativa')};
+const lista=(TC||TURMAS_PADRAO).filter(t=>t.id!==nova.id);
+if(nova.ativa&&lista.some(t=>t.ativa!==false&&turmaRot(t)===turmaRot(nova)))return err(`Já existe uma turma ativa "${turmaRot(nova)}". Altere ou encerre aquela primeiro (ex.: promova a outra turma antes).`);
+const antes=id?turmaPorId(id):null;
+await gravarTurmas([...lista,nova]);
+let n=0;if(id&&antes&&turmaRot(antes)!==turmaRot(nova)){const ops=cadetesDa(id).map(u=>[doc(db,'users',u.id),{...camposDaTurma(nova),atualizadoEm:nowISO()}]);n=ops.length;await lotes(ops);}
+closeModal();toast(id?(n?`Turma alterada: ${n} cadastro(s) agora em ${turmaRot(nova)}.`:'Turma salva.'):'Turma criada.');
+}
+function verTurma(id){
+const t=turmaPorId(id);const cs=cadetesDa(id).sort((a,b)=>(b.ativo-a.ativo)||String(a.pelotao).localeCompare(String(b.pelotao))||nomeU(a).localeCompare(nomeU(b),'pt-BR'));
+openModal('Cadetes – '+esc(turmaRot(t)),cs.length?`<div class="tbl-wrap"><table><thead><tr><th>Militar</th><th>Pelotão</th><th>Peças em uso</th><th>Situação</th></tr></thead><tbody>
+${cs.map(u=>`<tr class="hov" data-act="verMil" data-id="${u.id}"><td>${esc(nomeU(u))}</td><td>${esc(u.pelotao||'—')}</td><td>${emUsoDe(u.id)||'—'}</td><td>${u.ativo?'<span class="pill ok">Ativo</span>':'<span class="pill no">Sem acesso</span>'}</td></tr>`).join('')}</tbody></table></div>`:'<p class="muted">Nenhum cadete vinculado a esta turma.</p>');
+}
+function formDesatTurma(id){
+if(!ehPrincipal())return;const t=turmaPorId(id);const cs=cadetesDa(id).filter(u=>u.ativo).sort((a,b)=>nomeU(a).localeCompare(nomeU(b),'pt-BR'));
+const comMat=cs.filter(u=>emUsoDe(u.id));
+openModal('Desativar contas – '+esc(turmaRot(t)),`<form id="f-desat" data-id="${id}" class="stack">
+<p class="aviso">As contas marcadas ficam <b>sem acesso</b> ao app. O histórico de cautelas é mantido e você pode liberar alguém de novo depois, em Militares.${comMat.length?` <b>${comMat.length} cadete(s) ainda têm material cautelado</b> e vêm desmarcados: resolva a devolução antes.`:''}</p>
+<div class="stack" style="gap:.3rem;max-height:45vh;overflow:auto">${cs.map(u=>{const m=emUsoDe(u.id);return `<label class="check"><input type="checkbox" name="u" value="${u.id}" ${m?'':'checked'}><span>${esc(nomeU(u))} <span class="small muted">${esc(pelTxt(u.pelotao))}</span>${m?` <span class="pill no">${m} peça(s) em uso</span>`:''}</span></label>`;}).join('')}</div>
+<label class="check"><input type="checkbox" name="encerrar" checked><span>Encerrar a turma (sai da lista do cadastro)</span></label>
+<p class="erro" id="dt-erro"></p><button class="btn btn-warn btn-block">Desativar contas marcadas</button></form>`);
+}
+async function salvarDesatTurma(form,fd){
+if(!ehPrincipal())return;const id=form.dataset.id;const ids=fd.getAll('u');
+if(!ids.length&&!fd.get('encerrar'))return void($('#dt-erro').textContent='Marque ao menos uma conta.');
+if(!confirm(`Desativar ${ids.length} conta(s)${fd.get('encerrar')?' e encerrar a turma':''}?`))return;
+await lotes(ids.map(u=>[doc(db,'users',u),{ativo:false,desativadoEm:nowISO(),desativadoPor:sess.userId}]));
+if(fd.get('encerrar'))await gravarTurmas((TC||TURMAS_PADRAO).map(t=>t.id===id?{...t,ativa:false}:t));
+closeModal();toast(`${ids.length} conta(s) desativada(s).`);
+}
+async function padronizarCadastros(){
+if(!ehPrincipal()||!TC)return;const ops=[];let manual=0;
+D.users.filter(foraDoPadrao).forEach(u=>{const t=turmaProvavel(u);const p=PELS.includes(u.pelotao)?u.pelotao:pelNorm(u.pelotao);
+if(t&&p)ops.push([doc(db,'users',u.id),{...camposDaTurma(t),pelotao:p,atualizadoEm:nowISO()}]);else manual++;});
+if(!ops.length){toast('Nenhum cadastro pôde ser padronizado automaticamente. Ajuste em "Editar dados".',true);return;}
+if(!confirm(`Padronizar ${ops.length} cadastro(s)?${manual?` ${manual} ficam para ajuste manual.`:''}`))return;
+await lotes(ops);toast(`${ops.length} cadastro(s) padronizado(s).${manual?` Faltam ${manual} para ajustar manualmente.`:''}`);
+}
 /* ============ Militares ============ */
 function vMilitares(){
 const q=norm(ui.mq);const pc=pendCad();
@@ -1324,8 +1431,8 @@ if(pc.length)h+=`<div class="sec-h"><h2>Aguardando liberação</h2></div>`+pc.ma
 <p class="small muted">${esc(u.nome)} · ${esc(u.email)}</p><p class="small muted">Cadastro em ${fmt(u.criadoEm)}</p></div>
 <div class="row"><button class="btn btn-sm btn-warn" data-act="negarCad" data-id="${u.id}">Recusar</button><button class="btn btn-sm btn-pri" data-act="liberar" data-id="${u.id}">Liberar</button></div></div></div>`).join('');
 h+=secGestores();
-h+=`<div class="sec-h"><h2>Cadetes e oficiais</h2></div><div class="filters"><input class="i" data-inp="mq" placeholder="Buscar por nome, Companhia, pelotão, CPF, RG ou e-mail" value="${esc(ui.mq)}"></div>
-<div class="tbl-wrap"><table><thead><tr><th>Militar</th><th>Companhia / OPM</th><th>Peças em uso</th><th>Situação</th></tr></thead><tbody>
+h+=`<div class="sec-h"><h2>Cadetes e oficiais</h2></div><div class="filters"><input class="i" data-inp="mq" placeholder="Buscar por nome, turma, pelotão, CPF, RG ou e-mail" value="${esc(ui.mq)}"></div>
+<div class="tbl-wrap"><table><thead><tr><th>Militar</th><th>Turma / OPM</th><th>Peças em uso</th><th>Situação</th></tr></thead><tbody>
 ${l.map(u=>`<tr class="hov" data-act="verMil" data-id="${u.id}"><td>${esc(nomeU(u))}<br><span class="small muted">${esc(u.nome)}</span></td><td>${esc(turmaU(u))||'<span class="muted">dados incompletos</span>'}</td><td>${emUso(u.id)||'—'}</td>
 <td>${D.users.some(g=>g.perfil==='almox'&&g.ativo&&g.vinculo===u.id)?'<span class="tag">Gestor do almox</span> ':''}${u.externo?'<span class="tag">Oficial externo</span> ':''}${u.ativo?'<span class="pill ok">Ativo</span>':'<span class="pill no">Sem acesso</span>'}</td></tr>`).join('')||'<tr><td colspan="4" class="muted">Ninguém encontrado.</td></tr>'}
 </tbody></table></div>`;
@@ -1391,7 +1498,7 @@ const gestor=u.perfil==='almox';const pr=ehPrincipal();
 const gestDele=D.users.filter(x=>x.perfil==='almox'&&x.vinculo===id);
 openModal(esc(nomeU(u)),`<dl class="dados-mil"><dt>Nome</dt><dd>${esc(u.nome)}</dd>
 ${gestor?`<dt>Usuário</dt><dd class="mono">${esc(usuarioDe(u))}</dd><dt>Conta de cadete</dt><dd>${u.vinculo?esc(nomeM(u.vinculo)):'<span class="muted">nenhuma vinculada</span>'}</dd><dt>Perfil</dt><dd>Gestor do almoxarifado${u.principal||(D.setup&&D.setup.por===u.id)?' (principal)':''}</dd>`
-:`<dt>${u.tipo==='oficial'?'OPM':'Companhia'}</dt><dd>${esc(u.tipo==='oficial'?(u.opm||'—'):(turmaU(u)||'—'))}</dd>
+:`<dt>${u.tipo==='oficial'?'OPM':'Turma'}</dt><dd>${esc(u.tipo==='oficial'?(u.opm||'—'):(turmaU(u)||'—'))}</dd>
 <dt>CPF</dt><dd>${u.cpf?`<span id="cpf-${id}">${esc(cpfMask(u.cpf))}</span> <button type="button" class="link small" data-act="verCpf" data-id="${id}">mostrar</button>`:'—'}</dd><dt>RG</dt><dd>${esc(u.rg||'—')}</dd>
 <dt>E-mail institucional</dt><dd>${esc(u.email)}</dd><dt>E-mail pessoal</dt><dd>${esc(u.emailPessoal||'—')}</dd><dt>Telefone</dt><dd>${esc(u.telefone||'—')}</dd>
 <dt>Perfil</dt><dd>${u.tipo==='oficial'?'Oficial':'Cadete'}${gestDele.length?` · também é gestor do almoxarifado (${gestDele.map(g=>esc(usuarioDe(g))).join(', ')})`:''}</dd>`}</dl>
@@ -1593,7 +1700,7 @@ fechar:closeModal,
 recarregar:()=>location.reload(),
 sair:async()=>{closeModal();ui.view=null;ui.cart=[];await signOut(auth);},
 tema:el=>{temaAtual=el.dataset.tema;try{localStorage.setItem('almox.tema',temaAtual);}catch(e){}aplicarTema(temaAtual);$$('.tema-sel button').forEach(b=>b.setAttribute('aria-pressed',b.dataset.tema===temaAtual));},
-irCadastro:el=>navegar(()=>{loginMsg='';ui.cadPerfil=el.dataset.p||'cadete';fase='cadastro';}),
+irCadastro:async el=>{if(!TC)await carregarTurmas();navegar(()=>{loginMsg='';ui.cadPerfil=el.dataset.p||'cadete';fase='cadastro';});},
 tela:el=>navegar(()=>{ui.tela=el.dataset.t;loginMsg='';fase='login';}),
 irLogin:()=>navegar(()=>{fase='login';}),
 cadTipo:el=>{ui.cadTipo=el.dataset.t;render();},
@@ -1656,6 +1763,12 @@ ajModo:el=>{ui.ajModo=el.dataset.m;formAjuste($('#f-aj').dataset.id);},
 quem:el=>quemEsta(el.dataset.id),
 liberar:el=>liberar(el.dataset.id),
 novoMil:()=>formNovoMil(),
+novaTurma:()=>formTurma(''),
+editTurma:el=>formTurma(el.dataset.id),
+verTurma:el=>verTurma(el.dataset.id),
+desatTurma:el=>formDesatTurma(el.dataset.id),
+padronizar:()=>padronizarCadastros(),
+salvarTurmasIni:async()=>{if(!ehPrincipal())return;await gravarTurmas(TURMAS_PADRAO.map(t=>({...t})));toast('Lista de turmas salva.');render();},
 negarCad:el=>negarCad(el.dataset.id),
 verMil:el=>verMil(el.dataset.id),
 editMil:el=>editMil(el.dataset.id),
@@ -1704,6 +1817,8 @@ const forms={
 'f-aj':(f,fd)=>salvarAjuste(f,fd),
 'f-editmil':(f,fd)=>salvarMil(f,fd),
 'f-novomil':(f,fd)=>salvarNovoMil(f,fd),
+'f-turma':(f,fd)=>salvarTurma(f,fd),
+'f-desat':(f,fd)=>salvarDesatTurma(f,fd),
 'f-convite':(f,fd)=>salvarConvite(f,fd),
 'f-vinc':(f,fd)=>salvarVinculo(f,fd),
 'f-priv':()=>aceitarPriv(),
@@ -1758,19 +1873,20 @@ const adm=perfil==='almox',uid=sess.userId;prevSt.clear();baldes.ativas=[];balde
 const corte=new Date(Date.now()-HIST_DIAS*864e5).toISOString();
 const fontes=adm?[['users',collection(db,'users')],['cats',collection(db,'categorias')],['itens',collection(db,'itens')],
 ['ativas',query(collection(db,'cautelas'),where('status','in',['solicitada','separada','cautelada']))],['recentes',query(collection(db,'cautelas'),where('atualizadoEm','>=',corte))],
-['setup',doc(db,'config','setup')],['dir',doc(db,'config','diretorio')],['convites',collection(db,'convites')]]
+['setup',doc(db,'config','setup')],['dir',doc(db,'config','diretorio')],['convites',collection(db,'convites')],['turmas',doc(db,'config','turmas')]]
 :[['eu',doc(db,'users',uid)],['cats',collection(db,'categorias')],['itens',collection(db,'itens')],['minhas',query(collection(db,'cautelas'),where('userId','==',uid))],
-['trfIn',query(collection(db,'cautelas'),where('transferPara','==',uid))],['dir',doc(db,'config','diretorio')]];
+['trfIn',query(collection(db,'cautelas'),where('transferPara','==',uid))],['dir',doc(db,'config','diretorio')],['turmas',doc(db,'config','turmas')]];
 const nomes=fontes.map(f=>f[0]);
 fontes.forEach(([nome,ref])=>{
 const pronto=()=>{if(loaded[nome])return;loaded[nome]=true;if(nomes.every(n=>loaded[n])){fase='app';render();if(adm){publicarDiretorio();semearCatalogo();migrarCatalogo();sincronizarReservas();}pedirAceitePriv();}};
 const depois=prim=>{if(prim)pronto();else if(fase==='app'){if(!modal.open)render();if(adm){publicarDiretorio();semearCatalogo();migrarCatalogo();sincronizarReservas();}}};
 const falha=err=>{console.error(nome,err);if(err.code==='permission-denied'&&(nome==='eu'||nome==='users')){loginMsg='Sem permissão de acesso. Procure o almoxarifado.';signOut(auth);return;}
-if(nome==='dir'||nome==='trfIn'||nome==='setup'){pronto();return;}toast(erroFirebase(err),true);pronto();};
+if(nome==='dir'||nome==='trfIn'||nome==='setup'||nome==='turmas'){pronto();return;}toast(erroFirebase(err),true);pronto();};
 if(ref.type==='document'){
 unsubs.push(onSnapshot(ref,sn=>{const prim=!loaded[nome];const d=sn.exists()?{id:sn.id,...sn.data()}:null;
 if(nome==='eu'){D.eu=d;if(!d||!d.ativo){loginMsg='Seu acesso foi bloqueado. Procure o almoxarifado.';signOut(auth);return;}D.users=[d];}
 if(nome==='setup')D.setup=d;
+if(nome==='turmas')TC=d?(d.lista||null):null;
 if(nome==='dir'){D.dirDoc=d;D.dir=(d&&d.lista)||[];}
 depois(prim);},falha));
 return;}
