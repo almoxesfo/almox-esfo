@@ -1,5 +1,5 @@
 rules_version = '2';
-// Regras de segurança do Almox EsFO (v1.6.0)
+// Regras de segurança do Almox EsFO (v1.7.0)
 // Copie todo este texto em Firebase → Firestore → Regras e clique em Publicar.
 service cloud.firestore {
   match /databases/{database}/documents {
@@ -54,6 +54,12 @@ service cloud.firestore {
       allow write: if almox();
     }
 
+    // ---------- Turmas e pelotões (lista usada na tela de cadastro; sem dados pessoais) ----------
+    match /config/turmas {
+      allow read: if true;
+      allow write: if principal();
+    }
+
     // ---------- Convites para conta de gestor (código de uso único, válido por 24 h) ----------
     match /convites/{cod} {
       // quem tem o código consegue conferir o convite antes de criar a conta
@@ -100,7 +106,7 @@ service cloud.firestore {
       // Gestor principal: tudo. Demais gestores: não mexem em perfil, vínculo, marca de principal nem em outras contas de gestor.
       allow update: if principal()
         || (almox() && id != uid() && resource.data.perfil != 'almox' && !mexeEm(['perfil', 'vinculo', 'principal']))
-        || (logado() && id == uid() && muda(['rg','cpf','opm','telefone','emailPessoal','romaneio','passkeys','pelotao','cia','curso','subturma','turma','ano','privacidade','atualizadoEm']));
+        || (logado() && id == uid() && muda(['rg','cpf','opm','telefone','emailPessoal','romaneio','passkeys','pelotao','cia','curso','subturma','turma','ano','turmaId','privacidade','atualizadoEm']));
       allow delete: if principal();
     }
 
